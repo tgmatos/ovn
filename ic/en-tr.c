@@ -19,6 +19,7 @@
 #include <stdio.h>
 
 /* OVS includes. */
+#include "openvswitch/compiler.h"
 #include "openvswitch/vlog.h"
 
 /* OVN includes. */
@@ -92,10 +93,8 @@ tr_init(struct ed_type_transit_router *data)
 }
 
 static void
-tr_destroy(struct ed_type_transit_router *data)
+tr_destroy(struct ed_type_transit_router *data OVS_UNUSED)
 {
-    shash_destroy(&data->isb_tr_dps);
-    ovn_destroy_tnlids(&data->dp_tnlids);
 }
 
 static void
