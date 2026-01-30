@@ -15,10 +15,13 @@
 #include <config.h>
 
 #include <getopt.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <stdio.h>
 
 /* OVS includes. */
+#include "lflow-conj-ids.h"
+#include "openvswitch/shash.h"
 #include "openvswitch/vlog.h"
 
 /* OVN includes. */
@@ -31,8 +34,10 @@
 #include "lib/ovn-util.h"
 #include "lib/stopwatch-names.h"
 #include "coverage.h"
+#include "smap.h"
 #include "stopwatch.h"
 #include "stopwatch-names.h"
+#include "uuid.h"
 
 VLOG_DEFINE_THIS_MODULE(gateway);
 COVERAGE_DEFINE(gateway_run);
@@ -83,6 +88,164 @@ en_gateway_run(struct engine_node *node, void *data)
     return EN_UPDATED;
 }
 
+enum engine_input_handler_result
+en_icsb_gateway_handler(struct engine_node *node, void *data)
+{
+    const struct icsbrec_gateway_table *gateway_table =
+        EN_OVSDB_GET(engine_get_input("ICSB_gateway", node));
+
+    struct ed_type_gateway *gw_data = (struct ed_type_gateway *) data;
+    const struct engine_context *ctx = engine_get_context();
+    const struct icsbrec_availability_zone *runned_az = ctx->client_ctx;
+
+    struct sbrec_chassis *chassis;
+    const struct icsbrec_gateway *gw;
+    ICSBREC_GATEWAY_TABLE_FOR_EACH_TRACKED(gw, gateway_table) {
+        if (icsbrec_gateway_is_deleted(gw) &&
+            icsbrec_gateway_is_new(gw)) {
+            continue;
+        }
+
+        if (icsbrec_gateway_is_new(gw)) {
+            if (gw->availability_zone == runned_az) {
+                shash_add(&gw_data->local_gws, gw->name, gw);
+            } else {
+                /*
+                 * When a new remote gateway is inserted in ICSB_Gateway,
+                 * I need to create a new remote chassis on SB_Chassis,
+                 * and sync the ISB gateway to the SB.
+                 */
+                chassis = sbrec_chassis_insert(ctx->ovnsb_idl_txn);
+                sbrec_chassis_set_name(chassis, gw->name);
+                sync_isb_gw_to_sb(ctx, gw, chassis);
+                shash_add(&gw_data->remote_gws, gw->name, gw);
+            }
+        }
+
+        if (icsbrec_gateway_is_deleted(gw)) {
+            if (gw->availability_zone == runned_az) {
+                shash_find_and_delete(&gw_data->local_gws, gw->name);
+            } else {
+                /*
+                 * When a remote gateway is deleted, also delete its related
+                 * chassis.
+                 */
+                chassis = shash_find_and_delete(&gw_data->remote_chassis,
+                                                               gw->name);
+                if (chassis != NULL) {
+                    sbrec_chassis_delete(chassis);
+                }
+                shash_find_and_delete(&gw_data->remote_gws, gw->name);
+            }
+        }
+
+        if (icsbrec_gateway_is_updated(gw, ICSBREC_GATEWAY_COL_ENCAPS)) {
+            chassis = shash_find_data(&gw_data->remote_chassis, gw->name);
+            if (chassis) {
+                /*
+                 * When updating the encaps locally, must also update the encaps
+                 * of remote chassis.
+                 */
+                if (is_gateway_data_changed(gw, chassis)) {
+                    sync_isb_gw_to_sb(ctx, gw, chassis);
+                }
+            }
+        }
+    }
+
+    return EN_HANDLED_UPDATED;
+}
+
+enum engine_input_handler_result
+en_sb_chassis_handler(struct engine_node *node, void *data)
+{
+    struct ed_type_gateway *gw_data = (struct ed_type_gateway *) data;
+    const struct engine_context *ctx = engine_get_context();
+    const struct icsbrec_availability_zone *runned_az = ctx->client_ctx;
+
+    const struct sbrec_chassis_table *chassis_table =
+        EN_OVSDB_GET(engine_get_input("SB_chassis", node));
+
+    const struct icsbrec_gateway *gw;
+    const struct sbrec_chassis *chassis;
+    SBREC_CHASSIS_TABLE_FOR_EACH_TRACKED(chassis, chassis_table) {
+        if (sbrec_chassis_is_deleted(chassis) &&
+            sbrec_chassis_is_new(chassis)) {
+            continue;
+        }
+
+        if (sbrec_chassis_is_deleted(chassis)) {
+            bool interconn = smap_get_bool(&chassis->other_config,
+                                           "is-interconn", false);
+            if (interconn) {
+                gw = shash_find_and_delete(&gw_data->local_gws, chassis->name);
+                if (gw) {
+                    icsbrec_gateway_delete(gw);
+                }
+            }
+        }
+
+        if (sbrec_chassis_is_new(chassis)) {
+            bool interconn = smap_get_bool(&chassis->other_config,
+                                           "is-interconn", false);
+            if (interconn) {
+                shash_add(&gw_data->local_chassis, chassis->name, chassis);
+            } else {
+                shash_add(&gw_data->remote_chassis, chassis->name, chassis);
+            }
+        }
+
+        if (sbrec_chassis_is_updated(chassis, SBREC_CHASSIS_COL_OTHER_CONFIG)) {
+            bool is_interconn = smap_get_bool(&chassis->other_config,
+                                              "is-interconn", false);
+            const struct sbrec_chassis *local_chassis =
+                shash_find_and_delete(&gw_data->local_chassis, chassis->name);
+
+            /*
+             * A new ICSB_Gateway is only created when the local chassis
+             * has the option "is-interconn" as true, but as the "other-config"
+             * is a map, many options in it can be changed, so to prevent
+             * duplicates we add the newly created gateway in the local-chassis.
+             */
+            if (is_interconn) {
+                if (!local_chassis) {
+                    gw = icsbrec_gateway_insert(ctx->ovnisb_idl_txn);
+                    icsbrec_gateway_set_availability_zone(gw, runned_az);
+                    icsbrec_gateway_set_name(gw, chassis->name);
+                    sync_sb_gw_to_isb(ctx, chassis, gw);
+                    shash_add(&gw_data->local_chassis, chassis->name, chassis);
+                }
+            } else if (local_chassis) {
+                /*
+                 * When changuing the "is-interconn" to false, we need to delete
+                 * the gateway associated with it.
+                 */
+                gw = shash_find_and_delete(&gw_data->local_gws, chassis->name);
+                if (gw) {
+                    icsbrec_gateway_delete(gw);
+                }
+            }
+        }
+
+        /*
+         * When updating the encaps of a local chassis, we need to propagate
+         * these changes to ISB.
+         */
+        if (sbrec_chassis_is_updated(chassis, SBREC_CHASSIS_COL_ENCAPS)) {
+            bool is_interconn = smap_get_bool(&chassis->other_config,
+                                              "is-interconn", false);
+            if (is_interconn) {
+                gw = shash_find_and_delete(&gw_data->local_gws, chassis->name);
+                if (gw) {
+                    sync_sb_gw_to_isb(ctx, chassis, gw);
+                }
+            }
+        }
+    }
+
+    return EN_HANDLED_UPDATED;
+}
+
 void *
 en_gateway_init(struct engine_node *node OVS_UNUSED,
                 struct engine_arg *arg OVS_UNUSED)
@@ -102,7 +265,9 @@ static void
 gateway_init(struct ed_type_gateway *data)
 {
     shash_init(&data->local_gws);
+    shash_init(&data->local_chassis);
     shash_init(&data->remote_gws);
+    shash_init(&data->remote_chassis);
 }
 
 static void
@@ -111,14 +276,18 @@ gateway_destroy(struct ed_type_gateway *data)
     gateway_clear(data);
 
     shash_destroy(&data->local_gws);
+    shash_destroy(&data->local_chassis);
     shash_destroy(&data->remote_gws);
+    shash_destroy(&data->remote_chassis);
 }
 
 static void
 gateway_clear(struct ed_type_gateway *data)
 {
     shash_clear(&data->local_gws);
+    shash_clear(&data->local_chassis);
     shash_clear(&data->remote_gws);
+    shash_clear(&data->remote_chassis);
 }
 
 static void
