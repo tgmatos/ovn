@@ -183,8 +183,8 @@ void inc_proc_ic_init(struct ovsdb_idl_loop *nb,
      * Define relationships between nodes where first argument is dependent
      * on the second argument.
      */
-    engine_add_input(&en_gateway, &en_icsb_gateway, NULL);
-    engine_add_input(&en_gateway, &en_sb_chassis, NULL);
+    engine_add_input(&en_gateway, &en_icsb_gateway, en_icsb_gateway_handler);
+    engine_add_input(&en_gateway, &en_sb_chassis, en_sb_chassis_handler);
 
     /*
      * In enum_datapath engine, the transit_switch table is used
