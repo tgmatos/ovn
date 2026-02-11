@@ -17,10 +17,12 @@
 #include <config.h>
 
 #include <getopt.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <stdio.h>
 
 #include "command-line.h"
+#include "controller/pinctrl.h"
 #include "daemon.h"
 #include "fatal-signal.h"
 #include "lib/ovn-ic-nb-idl.h"
@@ -29,6 +31,7 @@
 #include "lib/ovn-sb-idl.h"
 #include "memory.h"
 #include "openvswitch/poll-loop.h"
+#include "ovsdb-idl.h"
 #include "simap.h"
 #include "stream.h"
 #include "stream-ssl.h"
@@ -268,13 +271,13 @@ find_sb_pb_by_name(struct ovsdb_idl_index *sbrec_port_binding_by_name,
  */
 static void
 update_sequence_numbers(struct ovsdb_idl *ovninb_idl,
-                        struct ovsdb_idl *ovnisb_idl,
+                        struct ovsdb_idl *ovnisb_unlocked_idl,
                         struct ovsdb_idl_txn *ovninb_txn,
-                        struct ovsdb_idl_txn *ovnisb_txn,
+                        struct ovsdb_idl_txn *ovnisb_unlocked_txn,
                         struct ovsdb_idl_loop *ic_sb_loop,
                         const struct icsbrec_availability_zone *az)
 {
-    if (!ovnisb_txn || !ovninb_txn) {
+    if (!ovninb_txn || !ovnisb_unlocked_txn) {
         return;
     }
 
@@ -284,9 +287,9 @@ update_sequence_numbers(struct ovsdb_idl *ovninb_idl,
         ic_nb = icnbrec_ic_nb_global_insert(ovninb_txn);
     }
     const struct icsbrec_ic_sb_global *ic_sb = icsbrec_ic_sb_global_first(
-                                               ovnisb_idl);
+                                               ovnisb_unlocked_idl);
     if (!ic_sb) {
-        ic_sb = icsbrec_ic_sb_global_insert(ovnisb_txn);
+        ic_sb = icsbrec_ic_sb_global_insert(ovnisb_unlocked_txn);
     }
 
     if ((ic_nb->nb_ic_cfg != ic_sb->nb_ic_cfg) &&
@@ -296,7 +299,7 @@ update_sequence_numbers(struct ovsdb_idl *ovninb_idl,
             icsbrec_availability_zone_set_nb_ic_cfg(az, 0);
         }
         ic_sb_loop->next_cfg = ic_nb->nb_ic_cfg;
-        ovsdb_idl_txn_increment(ovnisb_txn, &az->header_,
+        ovsdb_idl_txn_increment(ovnisb_unlocked_txn, &az->header_,
             &icsbrec_availability_zone_col_nb_ic_cfg, true);
         return;
     }
@@ -311,7 +314,7 @@ update_sequence_numbers(struct ovsdb_idl *ovninb_idl,
     }
 
     const struct icsbrec_availability_zone *other_az;
-    ICSBREC_AVAILABILITY_ZONE_FOR_EACH (other_az, ovnisb_idl) {
+    ICSBREC_AVAILABILITY_ZONE_FOR_EACH (other_az, ovnisb_unlocked_idl) {
         if (other_az->nb_ic_cfg != az->nb_ic_cfg) {
             return;
         }
@@ -334,15 +337,18 @@ inc_proc_graph_dump(const char *end_node)
         ovsdb_idl_create_unconnected(&icnbrec_idl_class, true));
     struct ovsdb_idl_loop ovnisb_idl_loop = OVSDB_IDL_LOOP_INITIALIZER(
         ovsdb_idl_create_unconnected(&icsbrec_idl_class, true));
+    struct ovsdb_idl_loop ovnisb_unlocked_idl_loop = OVSDB_IDL_LOOP_INITIALIZER(
+        ovsdb_idl_create_unconnected(&icsbrec_idl_class, true));
 
     inc_proc_ic_init(&ovnnb_idl_loop, &ovnsb_idl_loop,
-                     &ovninb_idl_loop, &ovnisb_idl_loop);
+                     &ovninb_idl_loop, &ovnisb_unlocked_idl_loop);
     engine_dump_graph(end_node);
 
     ovsdb_idl_loop_destroy(&ovnnb_idl_loop);
     ovsdb_idl_loop_destroy(&ovnsb_idl_loop);
     ovsdb_idl_loop_destroy(&ovninb_idl_loop);
     ovsdb_idl_loop_destroy(&ovnisb_idl_loop);
+    ovsdb_idl_loop_destroy(&ovnisb_unlocked_idl_loop);
 }
 
 
@@ -501,6 +507,7 @@ static void
 update_idl_probe_interval(struct ovsdb_idl *ovn_sb_idl,
                           struct ovsdb_idl *ovn_nb_idl,
                           struct ovsdb_idl *ovn_icsb_idl,
+                          struct ovsdb_idl *ovn_icsb_unlocked_idl,
                           struct ovsdb_idl *ovn_icnb_idl)
 {
     const struct nbrec_nb_global *nb = nbrec_nb_global_first(ovn_nb_idl);
@@ -519,6 +526,7 @@ update_idl_probe_interval(struct ovsdb_idl *ovn_sb_idl,
                                    ic_interval);
     }
     set_idl_probe_interval(ovn_icsb_idl, ovn_ic_sb_db, ic_interval);
+    set_idl_probe_interval(ovn_icsb_unlocked_idl, ovn_ic_sb_db, ic_interval);
     set_idl_probe_interval(ovn_icnb_idl, ovn_ic_nb_db, ic_interval);
 }
 
@@ -529,7 +537,10 @@ main(int argc, char *argv[])
     struct unixctl_server *unixctl;
     int retval;
     bool exiting;
-    struct ic_state state;
+    struct ic_state state = {
+        .had_lock = false,
+        .paused = false
+    };
 
     fatal_ignore_sigpipe();
     ovs_cmdl_proctitle_init(argc, argv);
@@ -559,7 +570,25 @@ main(int argc, char *argv[])
         ovsdb_idl_create(ovn_ic_nb_db, &icnbrec_idl_class, true, true));
     ovsdb_idl_track_add_all(ovninb_idl_loop.idl);
 
-    /* ovn-ic-sb db. */
+    /*
+     * Each ovn-ic instance maintains two connections to the IC-SB database:
+     * 1. Locked Connection: Competes for a global lock on IC-SB. Used for
+     * writes that must be performed by only one active instance
+     * (e.g., inserting a datapath_binding for a transit switch/router).
+     *
+     * 2. Unlocked Connection: Does not hold a lock. Used for writes that
+     * can be safely performed by multiple instances simultaneously
+     * (e.g., inserting a port_binding).
+     *
+     * This segregation prevents constraint violations and a full recompute
+     * when writing to IC-SB.
+     */
+    /* ovn-ic-sb db without lock. */
+    struct ovsdb_idl_loop ovnisb_unlocked_idl_loop = OVSDB_IDL_LOOP_INITIALIZER(
+        ovsdb_idl_create(ovn_ic_sb_db, &icsbrec_idl_class, true, true));
+    ovsdb_idl_track_add_all(ovnisb_unlocked_idl_loop.idl);
+
+    /* ovn-ic-sb db with lock. */
     struct ovsdb_idl_loop ovnisb_idl_loop = OVSDB_IDL_LOOP_INITIALIZER(
         ovsdb_idl_create(ovn_ic_sb_db, &icsbrec_idl_class, true, true));
     ovsdb_idl_track_add_all(ovnisb_idl_loop.idl);
@@ -753,26 +782,38 @@ main(int argc, char *argv[])
     stopwatch_create(OVN_IC_TRANSIT_SWITCH_RUN_STOPWATCH_NAME, SW_MS);
     stopwatch_create(OVN_IC_SERVICE_MONITOR_RUN_STOPWATCH_NAME, SW_MS);
 
+    if (!ovsdb_idl_has_lock(ovnisb_idl_loop.idl) &&
+        !ovsdb_idl_is_lock_contended(ovnisb_idl_loop.idl)) {
+        /*
+         * Ensure that only a single ovn-ic has the permission to
+         * write to IC-SB.
+         */
+        VLOG_INFO("OVN ISB lock acquired. "
+                  "This ovn-ic instance is now active.");
+        ovsdb_idl_set_lock(ovnisb_idl_loop.idl, "ovn_ic_sb");
+    }
+
     /* Initialize incremental processing engine for ovn-northd */
     inc_proc_ic_init(&ovnnb_idl_loop, &ovnsb_idl_loop,
-                     &ovninb_idl_loop, &ovnisb_idl_loop);
+                     &ovninb_idl_loop, &ovnisb_unlocked_idl_loop);
 
     unsigned int ovnnb_cond_seqno = UINT_MAX;
     unsigned int ovnsb_cond_seqno = UINT_MAX;
     unsigned int ovninb_cond_seqno = UINT_MAX;
     unsigned int ovnisb_cond_seqno = UINT_MAX;
+    unsigned int ovnisb_unlocked_cond_seqno = UINT_MAX;
 
     /* Main loop. */
     struct ic_engine_context  eng_ctx = {0};
 
     exiting = false;
-    state.had_lock = false;
-    state.paused = false;
 
     while (!exiting) {
         update_ssl_config();
         update_idl_probe_interval(ovnsb_idl_loop.idl, ovnnb_idl_loop.idl,
-                                  ovnisb_idl_loop.idl, ovninb_idl_loop.idl);
+                                  ovnisb_idl_loop.idl,
+                                  ovnisb_unlocked_idl_loop.idl,
+                                  ovninb_idl_loop.idl);
         memory_run();
         if (memory_should_report()) {
             struct simap usage = SIMAP_INITIALIZER(&usage);
@@ -846,6 +887,19 @@ main(int argc, char *argv[])
                 ovnisb_cond_seqno = new_ovnisb_cond_seqno;
             }
 
+            struct ovsdb_idl_txn *ovnisb_unlocked_txn =
+                run_idl_loop(&ovnisb_unlocked_idl_loop, "OVN_IC_Southbound",
+                             &eng_ctx.isb_unlock_idl_duration_ms);
+            unsigned int new_ovnisb_unlocked_cond_seqno =
+                ovsdb_idl_get_condition_seqno(ovnisb_unlocked_idl_loop.idl);
+            if (new_ovnisb_unlocked_cond_seqno != ovnisb_unlocked_cond_seqno) {
+                if (!new_ovnisb_unlocked_cond_seqno) {
+                    VLOG_INFO("OVN ISB IDL Unlocked reconnected, force recompute.");
+                    inc_proc_ic_force_recompute();
+                }
+                ovnisb_unlocked_cond_seqno = new_ovnisb_unlocked_cond_seqno;
+            }
+
             if (!state.had_lock && ovsdb_idl_has_lock(ovnsb_idl_loop.idl)) {
                 VLOG_INFO("ovn-ic lock acquired. "
                             "This ovn-ic instance is now active.");
@@ -861,13 +915,18 @@ main(int argc, char *argv[])
                 ovsdb_idl_has_ever_connected(ovnnb_idl_loop.idl) &&
                 ovsdb_idl_has_ever_connected(ovnsb_idl_loop.idl) &&
                 ovsdb_idl_has_ever_connected(ovninb_idl_loop.idl) &&
-                ovsdb_idl_has_ever_connected(ovnisb_idl_loop.idl)) {
+                ovsdb_idl_has_ever_connected(ovnisb_idl_loop.idl) &&
+                ovsdb_idl_has_ever_connected(ovnisb_unlocked_idl_loop.idl)) {
+                /*
+                 * Only check ovnisb_unlocked_txn because ovnisb_txn can be NULL
+                 * in AZs that don't have the lock.
+                */
                 if (ovnnb_txn && ovnsb_txn && ovninb_txn &&
-                    ovnisb_txn && inc_proc_ic_can_run(&eng_ctx)) {
+                    ovnisb_unlocked_txn && inc_proc_ic_can_run(&eng_ctx)) {
                     const struct icsbrec_availability_zone *az =
                         az_run(ovnnb_idl_loop.idl,
-                               ovnisb_idl_loop.idl,
-                               ovnisb_txn);
+                               ovnisb_unlocked_idl_loop.idl,
+                               ovnisb_unlocked_txn);
                     VLOG_DBG("Availability zone: %s", az ?
                              az->name : "not created yet.");
                     if (az) {
@@ -875,13 +934,14 @@ main(int argc, char *argv[])
                                                ovnsb_txn,
                                                ovninb_txn,
                                                ovnisb_txn,
+                                               ovnisb_unlocked_txn,
                                                &eng_ctx,
                                                az);
                         update_sequence_numbers(ovninb_idl_loop.idl,
-                                                ovnisb_idl_loop.idl,
+                                                ovnisb_unlocked_idl_loop.idl,
                                                 ovninb_txn,
-                                                ovnisb_txn,
-                                                &ovnisb_idl_loop,
+                                                ovnisb_unlocked_txn,
+                                                &ovnisb_unlocked_idl_loop,
                                                 az);
                     }
                 } else if (!inc_proc_ic_get_force_recompute()) {
@@ -907,10 +967,21 @@ main(int argc, char *argv[])
                     inc_proc_ic_force_recompute_immediate();
                 }
 
-                if (!ovsdb_idl_loop_commit_and_wait(&ovnisb_idl_loop)) {
-                    VLOG_INFO("OVNISB commit failed, "
+                if (!ovsdb_idl_loop_commit_and_wait(&ovnisb_unlocked_idl_loop)) {
+                    VLOG_INFO("OVNISB Unlocked commit failed, "
                                 "force recompute next time.");
                     inc_proc_ic_force_recompute_immediate();
+                }
+
+                /*
+                 * ovn-ic will only try to recompute a failed transaction from
+                 * the locked connection IF the AZ has the lock.
+                 */
+                if (!ovsdb_idl_loop_commit_and_wait(&ovnisb_idl_loop) &&
+                    ovsdb_idl_has_lock(ovnisb_idl_loop.idl)) {
+                    VLOG_INFO("OVNISB commit failed, "
+                              "force recompute next time.");
+                        inc_proc_ic_force_recompute_immediate();
                 }
             } else {
                 /* Make sure we send any pending requests, e.g., lock. */
@@ -918,10 +989,13 @@ main(int argc, char *argv[])
                 int rc2 = ovsdb_idl_loop_commit_and_wait(&ovnsb_idl_loop);
                 int rc3 = ovsdb_idl_loop_commit_and_wait(&ovninb_idl_loop);
                 int rc4 = ovsdb_idl_loop_commit_and_wait(&ovnisb_idl_loop);
-                if (!rc1 || !rc2 || !rc3 || !rc4) {
-                    VLOG_DBG(" a transaction failed in: %s %s %s %s",
+                int rc5 =
+                    ovsdb_idl_loop_commit_and_wait(&ovnisb_unlocked_idl_loop);
+                if (!rc1 || !rc2 || !rc3 || !rc4 || !rc5) {
+                    VLOG_DBG(" a transaction failed in: %s %s %s %s %s",
                             !rc1 ? "nb" : "", !rc2 ? "sb" : "",
-                            !rc3 ? "ic_nb" : "", !rc4 ? "ic_sb" : "");
+                             !rc3 ? "ic_nb" : "", !rc4 ? "ic_sb" : "",
+                             !rc5 ? "ic_sb_unlocked" : "");
                     /* A transaction failed. Wake up immediately to give
                     * opportunity to send the proper transaction
                     */
@@ -949,10 +1023,13 @@ main(int argc, char *argv[])
             ovsdb_idl_run(ovnsb_idl_loop.idl);
             ovsdb_idl_run(ovninb_idl_loop.idl);
             ovsdb_idl_run(ovnisb_idl_loop.idl);
+            ovsdb_idl_run(ovnisb_unlocked_idl_loop.idl);
+
             ovsdb_idl_wait(ovnnb_idl_loop.idl);
             ovsdb_idl_wait(ovnsb_idl_loop.idl);
             ovsdb_idl_wait(ovninb_idl_loop.idl);
             ovsdb_idl_wait(ovnisb_idl_loop.idl);
+            ovsdb_idl_wait(ovnisb_unlocked_idl_loop.idl);
 
             /* Force a full recompute next time we become active. */
             inc_proc_ic_force_recompute_immediate();
@@ -963,6 +1040,7 @@ main(int argc, char *argv[])
             ovsdb_idl_track_clear(ovnsb_idl_loop.idl);
             ovsdb_idl_track_clear(ovninb_idl_loop.idl);
             ovsdb_idl_track_clear(ovnisb_idl_loop.idl);
+            ovsdb_idl_track_clear(ovnisb_unlocked_idl_loop.idl);
         }
 
         unixctl_server_run(unixctl);
@@ -986,6 +1064,7 @@ main(int argc, char *argv[])
     ovsdb_idl_loop_destroy(&ovnsb_idl_loop);
     ovsdb_idl_loop_destroy(&ovninb_idl_loop);
     ovsdb_idl_loop_destroy(&ovnisb_idl_loop);
+    ovsdb_idl_loop_destroy(&ovnisb_unlocked_idl_loop);
     service_stop();
 
     exit(res);
@@ -1054,4 +1133,18 @@ ovn_ic_status(struct unixctl_conn *conn, int argc OVS_UNUSED,
     ds_put_format(&s, "Status: %s\n", status);
     unixctl_command_reply(conn, ds_cstr(&s));
     ds_destroy(&s);
+}
+
+/*
+ * Check if the AZ is the leader by checking the lock.
+ */
+bool
+is_az_leader(struct ovsdb_idl_txn* txn)
+{
+    struct ovsdb_idl *idl = ovsdb_idl_txn_get_idl(txn);
+    if (idl && ovsdb_idl_has_lock(idl)) {
+        return true;
+    }
+
+    return false;
 }

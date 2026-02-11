@@ -13,6 +13,7 @@ struct ic_engine_context {
     uint64_t sb_idl_duration_ms;
     uint64_t inb_idl_duration_ms;
     uint64_t isb_idl_duration_ms;
+    uint64_t isb_unlock_idl_duration_ms;
     uint32_t backoff_ms;
 };
 
@@ -25,6 +26,7 @@ bool inc_proc_ic_run(struct ovsdb_idl_txn *ovnnb_txn,
                      struct ovsdb_idl_txn *ovnsb_txn,
                      struct ovsdb_idl_txn *ovninb_txn,
                      struct ovsdb_idl_txn *ovnisb_txn,
+                     struct ovsdb_idl_txn *ovnisb_unlocked_txn,
                      struct ic_engine_context *ctx,
                      const struct icsbrec_availability_zone *runned_az);
 
