@@ -128,7 +128,7 @@ gateway_run(const struct engine_context *eng_ctx,
             const struct icsbrec_gateway_table *icsb_gateway_table,
             const struct sbrec_chassis_table *sb_chassis_table)
 {
-    if (!eng_ctx->ovnisb_idl_txn || !eng_ctx->ovnsb_idl_txn) {
+    if (!eng_ctx->ovnisb_unlocked_idl_txn || !eng_ctx->ovnsb_idl_txn) {
         return;
     }
 
@@ -146,7 +146,7 @@ gateway_run(const struct engine_context *eng_ctx,
         if (smap_get_bool(&chassis->other_config, "is-interconn", false)) {
             gw = shash_find_and_delete(&gw_data->local_gws, chassis->name);
             if (!gw) {
-                gw = icsbrec_gateway_insert(eng_ctx->ovnisb_idl_txn);
+                gw = icsbrec_gateway_insert(eng_ctx->ovnisb_unlocked_idl_txn);
                 icsbrec_gateway_set_availability_zone(gw, gw_input->runned_az);
                 icsbrec_gateway_set_name(gw, chassis->name);
                 sync_sb_gw_to_isb(eng_ctx, chassis, gw);
@@ -252,7 +252,7 @@ sync_sb_gw_to_isb(const struct engine_context *ctx,
     struct icsbrec_encap **isb_encaps =
         xmalloc(chassis->n_encaps * sizeof *isb_encaps);
     for (int i = 0; i < chassis->n_encaps; i++) {
-        isb_encap = icsbrec_encap_insert(ctx->ovnisb_idl_txn);
+        isb_encap = icsbrec_encap_insert(ctx->ovnisb_unlocked_idl_txn);
         icsbrec_encap_set_gateway_name(isb_encap,
                                       chassis->name);
         icsbrec_encap_set_ip(isb_encap, chassis->encaps[i]->ip);

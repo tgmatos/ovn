@@ -359,11 +359,16 @@ inc_proc_ic_run(struct ovsdb_idl_txn *ovnnb_txn,
                 struct ovsdb_idl_txn *ovnsb_txn,
                 struct ovsdb_idl_txn *ovninb_txn,
                 struct ovsdb_idl_txn *ovnisb_txn,
+                struct ovsdb_idl_txn *ovnisb_unlocked_txn,
                 struct ic_engine_context *ctx,
                 const struct icsbrec_availability_zone *runned_az)
 {
+    /*
+     * Since ovnisb_txn is only used by the leader AZ, ovnisb_txn will be NULL
+     * in others AZs, so it only asserts if ovnisb_unlocked_txn is NULL.
+     */
     ovs_assert(ovnnb_txn && ovnsb_txn &&
-               ovninb_txn && ovnisb_txn);
+               ovninb_txn && ovnisb_unlocked_txn);
 
     int64_t start = time_msec();
     engine_init_run();
@@ -374,6 +379,7 @@ inc_proc_ic_run(struct ovsdb_idl_txn *ovnnb_txn,
         .ovnsb_idl_txn = ovnsb_txn,
         .ovninb_idl_txn = ovninb_txn,
         .ovnisb_idl_txn = ovnisb_txn,
+        .ovnisb_unlocked_idl_txn = ovnisb_unlocked_txn,
     };
 
     engine_set_context(&eng_ctx);
