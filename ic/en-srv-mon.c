@@ -196,7 +196,7 @@ srv_mon_run(const struct engine_context *eng_ctx,
             struct srv_mon_input *srv_mon_input,
             const struct sbrec_sb_global_table *sbrec_sb_global_table)
 {
-    if (!eng_ctx->ovnisb_idl_txn || !eng_ctx->ovnsb_idl_txn) {
+    if (!eng_ctx->ovnisb_unlocked_idl_txn || !eng_ctx->ovnsb_idl_txn) {
         return;
     }
 
@@ -212,7 +212,7 @@ srv_mon_run(const struct engine_context *eng_ctx,
         if (ic_rec) {
             sbrec_service_monitor_set_status(db_rec, ic_rec->status);
         } else {
-            ic_rec = icsbrec_service_monitor_insert(eng_ctx->ovnisb_idl_txn);
+            ic_rec = icsbrec_service_monitor_insert(eng_ctx->ovnisb_unlocked_idl_txn);
             icsbrec_service_monitor_set_type(ic_rec, db_rec->type);
             icsbrec_service_monitor_set_ip(ic_rec, db_rec->ip);
             icsbrec_service_monitor_set_port(ic_rec, db_rec->port);

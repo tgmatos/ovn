@@ -159,6 +159,7 @@ struct engine_context {
     struct ovsdb_idl_txn *ovnnb_idl_txn;
     struct ovsdb_idl_txn *ovnbr_idl_txn;
     struct ovsdb_idl_txn *ovnisb_idl_txn;
+    struct ovsdb_idl_txn *ovnisb_unlocked_idl_txn;
     struct ovsdb_idl_txn *ovninb_idl_txn;
 
     void *client_ctx;

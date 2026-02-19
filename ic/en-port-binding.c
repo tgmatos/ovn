@@ -226,7 +226,7 @@ port_binding_run(const struct engine_context *eng_ctx,
                  const struct icnbrec_transit_switch_table *icnb_ts_table,
                  const struct icnbrec_transit_router_table *icnb_tr_table)
 {
-    if (!eng_ctx->ovnisb_idl_txn || !eng_ctx->ovnnb_idl_txn
+    if (!eng_ctx->ovnisb_unlocked_idl_txn || !eng_ctx->ovnnb_idl_txn
         || !eng_ctx->ovnsb_idl_txn) {
         return;
     }
@@ -780,7 +780,7 @@ create_isb_pb(const struct engine_context *ctx, const char *logical_port,
     }
 
     const struct icsbrec_port_binding *isb_pb =
-        icsbrec_port_binding_insert(ctx->ovnisb_idl_txn);
+        icsbrec_port_binding_insert(ctx->ovnisb_unlocked_idl_txn);
     icsbrec_port_binding_set_availability_zone(isb_pb, az);
     icsbrec_port_binding_set_transit_switch(isb_pb, ts_name);
     icsbrec_port_binding_set_logical_port(isb_pb, logical_port);

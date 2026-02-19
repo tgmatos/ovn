@@ -48,5 +48,5 @@ enum ic_port_binding_type
 const struct icsbrec_availability_zone *
     az_run(struct ovsdb_idl *ovnnb_idl, struct ovsdb_idl *ovnisb_idl,
            struct ovsdb_idl_txn *ovnisb_idl_txn);
-
+bool is_az_leader(struct ovsdb_idl_txn *txn);
 #endif /* OVN_IC_H */

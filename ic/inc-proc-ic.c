@@ -379,12 +379,13 @@ bool
 inc_proc_ic_run(struct ovsdb_idl_txn *ovnnb_txn,
                 struct ovsdb_idl_txn *ovnsb_txn,
                 struct ovsdb_idl_txn *ovninb_txn,
+                struct ovsdb_idl_txn *ovnisb_unlocked_txn,
                 struct ovsdb_idl_txn *ovnisb_txn,
                 struct ic_engine_context *ctx,
                 const struct icsbrec_availability_zone *runned_az)
 {
     ovs_assert(ovnnb_txn && ovnsb_txn &&
-               ovninb_txn && ovnisb_txn);
+               ovninb_txn && ovnisb_unlocked_txn);
 
     int64_t start = time_msec();
     engine_init_run();
@@ -395,6 +396,7 @@ inc_proc_ic_run(struct ovsdb_idl_txn *ovnnb_txn,
         .ovnsb_idl_txn = ovnsb_txn,
         .ovninb_idl_txn = ovninb_txn,
         .ovnisb_idl_txn = ovnisb_txn,
+        .ovnisb_unlocked_idl_txn = ovnisb_unlocked_txn,
     };
 
     engine_set_context(&eng_ctx);
@@ -436,7 +438,8 @@ inc_proc_ic_can_run(struct ic_engine_context *ctx)
         ctx->nb_idl_duration_ms >= IDL_LOOP_MAX_DURATION_MS ||
         ctx->sb_idl_duration_ms >= IDL_LOOP_MAX_DURATION_MS ||
         ctx->inb_idl_duration_ms >= IDL_LOOP_MAX_DURATION_MS ||
-        ctx->isb_idl_duration_ms >= IDL_LOOP_MAX_DURATION_MS) {
+        ctx->isb_idl_duration_ms >= IDL_LOOP_MAX_DURATION_MS ||
+        ctx->isb_unlock_idl_duration_ms >= IDL_LOOP_MAX_DURATION_MS) {
         return true;
     }
 

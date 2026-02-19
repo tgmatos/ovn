@@ -215,7 +215,8 @@ ts_run(const struct engine_context *eng_ctx,
     /* Sync TS between INB and ISB.  This is performed after syncing with AZ
      * SB, to avoid uncommitted ISB datapath tunnel key to be synced back to
      * AZ. */
-    if (eng_ctx->ovnisb_idl_txn) {
+    if (eng_ctx->ovnisb_idl_txn &&
+        is_az_leader(eng_ctx->ovnisb_idl_txn)) {
         /* Create ISB Datapath_Binding */
         ICNBREC_TRANSIT_SWITCH_TABLE_FOR_EACH (ts, icnbrec_ts_table) {
             const struct icsbrec_datapath_binding *isb_dp =

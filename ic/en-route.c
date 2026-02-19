@@ -314,7 +314,7 @@ route_run(const struct engine_context *eng_ctx,
           const struct nbrec_logical_router_table *nb_lr_table,
           const struct nbrec_nb_global_table *nb_global_table)
 {
-    if (!eng_ctx->ovnisb_idl_txn ||
+    if (!eng_ctx->ovnisb_unlocked_idl_txn ||
         !eng_ctx->ovnnb_idl_txn  ||
         !eng_ctx->ovnsb_idl_txn) {
         return;
@@ -1377,7 +1377,7 @@ advertise_routes(const struct engine_context *ctx,
                  const struct icsbrec_availability_zone *az,
                  const char *ts_name, struct hmap *routes_ad)
 {
-    ovs_assert(ctx->ovnisb_idl_txn);
+    ovs_assert(ctx->ovnisb_unlocked_idl_txn);
     const struct icsbrec_route *isb_route;
     const struct icsbrec_route *isb_route_key =
         icsbrec_route_index_init_row(ic->icsbrec_route_by_ts_az);
@@ -1419,7 +1419,7 @@ advertise_routes(const struct engine_context *ctx,
     /* Create the missing routes in IC-SB */
     struct ic_route_info *route_adv;
     HMAP_FOR_EACH_SAFE (route_adv, node, routes_ad) {
-        isb_route = icsbrec_route_insert(ctx->ovnisb_idl_txn);
+        isb_route = icsbrec_route_insert(ctx->ovnisb_unlocked_idl_txn);
         icsbrec_route_set_transit_switch(isb_route, ts_name);
         icsbrec_route_set_availability_zone(isb_route, az);
 
