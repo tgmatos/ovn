@@ -226,17 +226,14 @@ route_get_input_data(struct engine_node *node,
         engine_ovsdb_node_get_index(
             engine_get_input("ICSB_route", node),
             "icsbrec_route_by_ts_az");
-        VLOG_INFO("DBG-PG %s:%s - Getting by nb_uuid and by datapath", __FILE_NAME__, __FUNCTION__);
         input_data->sbrec_datapath_binding_by_nb_uuid =
         engine_ovsdb_node_get_index(
             engine_get_input("SB_datapath_binding", node),
             "sbrec_datapath_binding_by_nb_uuid");
-        VLOG_INFO("DBG-PG %s:%s - Got by NB_UUID", __FILE_NAME__, __FUNCTION__);
     input_data->sbrec_learned_route_by_datapath =
         engine_ovsdb_node_get_index(
             engine_get_input("SB_learned_route", node),
             "sbrec_learned_route_by_datapath");
-    VLOG_INFO("DBG-PG %s:%s - OK", __FILE_NAME__, __FUNCTION__);
 }
 
 enum engine_node_state

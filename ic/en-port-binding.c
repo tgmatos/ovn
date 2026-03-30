@@ -39,6 +39,7 @@
 #include "coverage.h"
 #include "stopwatch.h"
 #include "stopwatch-names.h"
+#include "uuid.h"
 
 VLOG_DEFINE_THIS_MODULE(en_port_binding);
 COVERAGE_DEFINE(port_binding_run);
@@ -297,6 +298,7 @@ port_binding_run(const struct engine_context *eng_ctx,
                  const struct icnbrec_transit_switch_table *icnb_ts_table,
                  const struct icnbrec_transit_router_table *icnb_tr_table)
 {
+    VLOG_INFO("DBG-PG %s:%s - Running %s", __FILE_NAME__, __FUNCTION__, __FUNCTION__);
     if (!eng_ctx->ovnisb_unlocked_idl_txn || !eng_ctx->ovnnb_idl_txn
         || !eng_ctx->ovnsb_idl_txn) {
         return;
@@ -416,6 +418,7 @@ port_binding_run(const struct engine_context *eng_ctx,
 
     SHASH_FOR_EACH (node, &pb_data->switch_all_local_pbs) {
         icsbrec_port_binding_delete(node->data);
+        /* shash_delete(&pb_data->switch_all_local_pbs, node); */
     }
 
     const struct icnbrec_transit_router *tr;
@@ -876,7 +879,7 @@ update_isb_pb(const struct engine_context *ctx, const char *logical_port,
 
     const struct icsbrec_port_binding *isb_pb;
 
-    ret = icsbrec_port_binding_is_updated(ctx->ovnisb_idl_txn,
+    ret = icsbrec_port_binding_is_updated(ctx->ovnisb_unlocked_idl_txn,
                                           ICSBREC_PORT_BINDING_N_COLUMNS);
     icsbrec_port_binding_set_availability_zone(isb_pb, az);
     icsbrec_port_binding_set_transit_switch(isb_pb, ts_name);
@@ -1292,7 +1295,9 @@ port_binding_sb_port_binding_handler(struct engine_node *node,
                     compose_create_isb_pb(eng_ctx, &pb_input, pb_data, sb_pb,
                                           nb_lsp, isb_pb, inb_ts);
                 } else {
+                    VLOG_INFO("DBG-PG %s:%s - Syncing Remote Port, praying it don't crash", __FILE_NAME__, __FUNCTION__);
                     sync_remote_port(&pb_input, isb_pb, nb_lsp, sb_pb);
+                    VLOG_INFO("DBG-PG %s:%s - It didn't crash", __FILE_NAME__, __FUNCTION__);
                 }
             }
             if (isb_pb) {
@@ -1306,7 +1311,9 @@ port_binding_sb_port_binding_handler(struct engine_node *node,
         } else {
             if (pb_sb_function == sb_pb_interconn_remote_port) {
                 if (isb_pb) {
+                    VLOG_INFO("DBG-PG %s:%s - Syncing Remote Port 2, praying it don't crash", __FILE_NAME__, __FUNCTION__);
                     sync_remote_port(&pb_input, isb_pb, nb_lsp, sb_pb);
+                    VLOG_INFO("DBG-PG %s:%s - It didn't crash 2", __FILE_NAME__, __FUNCTION__);
                 }
             } else if (pb_sb_function == sb_pb_interconn_local_port_lrp) {
                 if (isb_pb) {
@@ -1334,6 +1341,8 @@ port_binding_nb_logical_switch_port_handler(struct engine_node *node,
     const struct nbrec_logical_switch_port_table *nb_lsp_table =
         EN_OVSDB_GET(engine_get_input("NB_logical_switch_port", node));
 
+    struct ed_type_port_binding *pb_data = data;
+
     port_binding_get_input_data(node, &pb_input);
     pb_input.runned_az = eng_ctx->client_ctx;
 
@@ -1353,6 +1362,57 @@ port_binding_nb_logical_switch_port_handler(struct engine_node *node,
                     icsbrec_port_binding_delete(isb_pb);
                 }
             }
+        }
+
+        if (nbrec_logical_switch_port_is_new(nb_lsp)) {
+            VLOG_INFO("DBG-PG %s:%s - Logical Switch Port Is New", __FILE_NAME__, __FUNCTION__);
+            const struct sbrec_port_binding *sb_pb;
+            const struct icsbrec_port_binding *isb_pb;
+
+            if (!strcmp(nb_lsp->type, "router")) {
+                sb_pb = find_lsp_in_sb(&pb_input, nb_lsp);
+                if(!sb_pb) {
+                    continue;
+                }
+
+                isb_pb =
+                    shash_find_and_delete(&pb_data->router_all_local_pbs,
+                                          nb_lsp->name);
+                if (!isb_pb) {
+                    VLOG_INFO("DBG-PG %s:%s - ISB_PB DOES NOT EXISTS", __FILE_NAME__, __FUNCTION__);
+                    /* isb_pb = create_isb_pb( */
+                    /*                        eng_ctx, sb_pb->logical_port, */
+                    /*                        pb_input.runned_az, */
+                                           
+                    /*                        ) */
+                } else {
+                    sync_local_port(&pb_input, isb_pb, sb_pb, nb_lsp);
+                }
+            } else if (!strcmp(nb_lsp->type, "switch")) {
+                                sb_pb = find_lsp_in_sb(&pb_input, nb_lsp);
+                if(!sb_pb) {
+                    continue;
+                }
+
+                isb_pb =
+                    shash_find_and_delete(&pb_data->router_all_local_pbs,
+                                          nb_lsp->name);
+                if (!isb_pb) {
+                    VLOG_INFO("DBG-PG %s:%s - ISB_PB DOES NOT EXISTS", __FILE_NAME__, __FUNCTION__);
+                    /* isb_pb = create_isb_pb( */
+                    /*                        eng_ctx, sb_pb->logical_port, */
+                    /*                        pb_input.runned_az, */
+                                           
+                    /*                        ) */
+                } else {
+                    sync_local_port(&pb_input, isb_pb, sb_pb, nb_lsp);
+                }
+            }
+        }
+
+        if (nbrec_logical_switch_port_is_updated(nb_lsp, NBREC_LOGICAL_SWITCH_PORT_COL_TYPE)) {
+            VLOG_INFO("DBG-PG %s:%s - Logical Switch Port Is Updated. Type: %s", __FILE_NAME__, __FUNCTION__, nb_lsp->type);
+            
         }
     }
     return EN_HANDLED_UPDATED;
@@ -1400,12 +1460,21 @@ port_binding_icsb_port_binding_handler(struct engine_node *node,
                                       isb_pb->logical_port);
             }
             ovn_free_tnlid(&pb_data->pb_tnlids, isb_pb->tunnel_key);
-        } else if (icsbrec_port_binding_is_new(isb_pb)) {
-            if (ic_pb_get_type(isb_pb) != IC_ROUTER_PORT) {
+        }
+
+        if (icsbrec_port_binding_is_new(isb_pb)) {
+            if (ic_pb_get_type(isb_pb) == IC_SWITCH_PORT) {
                 if (uuid_equals(&isb_pb->availability_zone->header_.uuid,
                                 &pb_input.runned_az->header_.uuid)) {
+                    char* pb_uuid = uuid_to_string(&isb_pb->availability_zone->header_.uuid);
+                    char* runned_az_uuid = uuid_to_string(&pb_input.runned_az->header_.uuid);
+                    VLOG_INFO("DBG-PG - %s:%s - UUID from isb_pb: %s, AZ UUID: %s",
+                              __FILE__, __func__, pb_uuid, runned_az_uuid);
+                    free(pb_uuid);
+                    free(runned_az_uuid);
                     continue;
                 }
+
                 const struct nbrec_logical_switch *ls =
                     find_ts_in_nb(pb_input.nbrec_ls_by_name,
                                 isb_pb->transit_switch);
@@ -1432,6 +1501,7 @@ port_binding_icsb_port_binding_handler(struct engine_node *node,
                                 &pb_input.runned_az->header_.uuid)) {
                     continue;
                 }
+
                 const struct nbrec_logical_switch_port *nb_lsp;
                 const struct sbrec_port_binding *sb_pb;
                 nb_lsp = find_nb_lsp_from_isb_pb(&pb_input, isb_pb);
@@ -1439,7 +1509,13 @@ port_binding_icsb_port_binding_handler(struct engine_node *node,
                     continue;
                 }
                 sb_pb = find_lsp_in_sb(&pb_input, nb_lsp);
+                if(!sb_pb) {
+                    VLOG_INFO("DBG-PG %s:%s - SB_PB IS NULL", __FILE_NAME__, __FUNCTION__);
+                    continue;
+                }
+
                 sync_remote_port(&pb_input, isb_pb, nb_lsp, sb_pb);
+                VLOG_INFO("DBG-PG %s:%s - It didn't crash 3", __FILE_NAME__, __FUNCTION__);
             }
         }
     }

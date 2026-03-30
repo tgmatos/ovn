@@ -963,8 +963,8 @@ main(int argc, char *argv[])
 
                 if (!ovsdb_idl_loop_commit_and_wait(&ovninb_idl_loop)) {
                     VLOG_INFO("OVNINB commit failed, "
-                                "DISABLE force recompute next time.");
-                    //inc_proc_ic_force_recompute_immediate();
+                                "force recompute next time.");
+                    inc_proc_ic_force_recompute_immediate();
                 }
                 if (!ovsdb_idl_loop_commit_and_wait(
                                           &ovnisb_unlocked_idl_loop)) {

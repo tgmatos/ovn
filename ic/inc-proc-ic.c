@@ -220,34 +220,24 @@ void inc_proc_ic_init(struct ovsdb_idl_loop *nb,
     engine_add_input(&en_tr, &en_icnb_transit_router, NULL);
     engine_add_input(&en_tr, &en_icnb_transit_router_port, NULL);
 
-    /* No need for an explicit handler for the ICNB transit_switch changes.*/
     engine_add_input(&en_port_binding, &en_ts, engine_noop_handler);
-    /* No need for an explicit handler for the ICNB transit_switch changes.*/
-    engine_add_input(&en_port_binding, &en_icnb_transit_switch,
-                     engine_noop_handler);
-    /* No need for an explicit handler for the ICNB transit_switch changes.*/
-    engine_add_input(&en_port_binding, &en_icnb_transit_router,
-                     port_binding_icnb_transit_router_handler);
-    engine_add_input(&en_port_binding, &en_icnb_transit_router_port,
-                     port_binding_icnb_transit_router_port_handler);
-    engine_add_input(&en_port_binding, &en_icsb_port_binding,
-                     port_binding_icsb_port_binding_handler);
-    /* No need for an explicit handler for the NB logical_switch changes.*/
-    engine_add_input(&en_port_binding, &en_nb_logical_switch,
-                     engine_noop_handler);
-    engine_add_input(&en_port_binding, &en_sb_port_binding,
-                     port_binding_sb_port_binding_handler);
-    /* No need for an explicit handler for the NB logical_router changes.*/
-    engine_add_input(&en_port_binding, &en_nb_logical_router,
-                     engine_noop_handler);
-    /* No need for an explicit handler for the NB logical_router_port changes.*/
-    engine_add_input(&en_port_binding, &en_nb_logical_router_port,
-                     engine_noop_handler);
-    /* No need for an explicit handler for the SB chassis changes.*/
-    engine_add_input(&en_port_binding, &en_sb_chassis,
-                     engine_noop_handler);
-    engine_add_input(&en_port_binding, &en_nb_logical_switch_port,
-                     port_binding_nb_logical_switch_port_handler);
+    engine_add_input(&en_port_binding, &en_icnb_transit_switch, engine_noop_handler);
+    engine_add_input(&en_port_binding, &en_nb_logical_switch, engine_noop_handler);
+    engine_add_input(&en_port_binding, &en_nb_logical_router, engine_noop_handler);
+    engine_add_input(&en_port_binding, &en_nb_logical_router_port, engine_noop_handler);
+    engine_add_input(&en_port_binding, &en_sb_chassis, engine_noop_handler);
+
+    /* engine_add_input(&en_port_binding, &en_icnb_transit_router, port_binding_icnb_transit_router_handler); */
+    /* engine_add_input(&en_port_binding, &en_icnb_transit_router_port, port_binding_icnb_transit_router_port_handler); */
+    engine_add_input(&en_port_binding, &en_icsb_port_binding, port_binding_icsb_port_binding_handler);
+    engine_add_input(&en_port_binding, &en_sb_port_binding, port_binding_sb_port_binding_handler);
+    /* engine_add_input(&en_port_binding, &en_nb_logical_switch_port, port_binding_nb_logical_switch_port_handler); */
+
+    engine_add_input(&en_port_binding, &en_icnb_transit_router, NULL);
+    engine_add_input(&en_port_binding, &en_icnb_transit_router_port, NULL);
+    /* engine_add_input(&en_port_binding, &en_icsb_port_binding, NULL); */
+    /* engine_add_input(&en_port_binding, &en_sb_port_binding, NULL); */
+    engine_add_input(&en_port_binding, &en_nb_logical_switch_port, NULL);
 
     engine_add_input(&en_route, &en_port_binding, NULL);
     engine_add_input(&en_route, &en_nb_nb_global, NULL);
