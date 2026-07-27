@@ -1922,6 +1922,8 @@ prefix_is_deny_filtered(struct in6_addr *prefix,
     struct ds deny_list = DS_EMPTY_INITIALIZER;
     const char *deny_key = is_advertisement ? "ic-route-deny-adv" :
                                               "ic-route-deny-learn";
+    const char *allow_key = is_advertisement ? "ic-route-filter-adv" :
+                                               "ic-route-filter-learn";
 
     if (ts_lrp) {
         const char *lrp_deny_filter = smap_get(&ts_lrp->options, deny_key);
@@ -1949,15 +1951,32 @@ prefix_is_deny_filtered(struct in6_addr *prefix,
 
     struct sset prefix_set = SSET_INITIALIZER(&prefix_set);
     sset_from_delimited_string(&prefix_set, ds_cstr(&deny_list), ",");
+    ds_destroy(&deny_list);
 
     bool denied = false;
     if (!sset_is_empty(&prefix_set)) {
         denied = find_prefix_in_set(prefix, plen, &prefix_set, deny_key);
     }
-
-    ds_destroy(&deny_list);
     sset_destroy(&prefix_set);
-    return denied;
+
+    if (!denied || !nb_lr) {
+        return denied;
+    }
+
+    /* A prefix explicitly allowed by the router's route filter
+     * (ic-route-filter-adv when advertising, ic-route-filter-learn
+     * when learning) bypasses the deny lists. */
+    const char *allow_filter = smap_get(&nb_lr->options, allow_key);
+    if (!allow_filter || !allow_filter[0]) {
+        return true;
+    }
+
+    struct sset allow_set = SSET_INITIALIZER(&allow_set);
+    sset_from_delimited_string(&allow_set, allow_filter, ",");
+    bool allowed = find_prefix_in_set(prefix, plen, &allow_set, allow_key);
+    sset_destroy(&allow_set);
+
+    return !allowed;
 }
 
 static bool

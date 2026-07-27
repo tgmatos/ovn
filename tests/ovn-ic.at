@@ -5240,6 +5240,116 @@ OVN_CLEANUP_IC([az1], [az2])
 AT_CLEANUP
 ])
 
+OVN_FOR_EACH_NORTHD([
+AT_SETUP([ovn-ic -- bypass global route blacklist -- 3 AZs])
+AT_KEYWORDS([route-blacklist])
+
+ovn_init_ic_db
+check ovn-ic-nbctl ts-add ts1
+
+for i in 1 2 3; do
+    ovn_start az$i
+    ovn_as az$i
+
+    # Enable route learning and advertising at AZ level and set the
+    # global blacklist (legacy option name) in NB_Global.
+    check ovn-nbctl set nb_global . options:ic-route-learn=true
+    check ovn-nbctl set nb_global . options:ic-route-adv=true
+    check ovn-nbctl set nb_global . \
+            options:ic-route-blacklist="192.168.100.0/24"
+
+    # Create the logical router and connect it to the transit switch.
+    check ovn-nbctl lr-add lr$i
+    check ovn-nbctl lrp-add lr$i lrp-lr$i-ts1 aa:aa:aa:aa:aa:0$i \
+            169.254.100.$i/24
+    check ovn-nbctl lsp-add-router-port ts1 lsp-ts1-lr$i lrp-lr$i-ts1
+
+    # Explicitly allow learning the test prefixes on each router; on
+    # the learn side this bypasses the global ic-route-blacklist.
+    check ovn-nbctl set logical_router lr$i \
+            options:ic-route-filter-learn="10.0.0.0/16,192.168.100.0/24"
+
+    # Each router gets a regular directly connected subnet, which is
+    # expected to be advertised and learned.
+    check ovn-nbctl lrp-add lr$i lrp-lr$i-p1 00:00:00:00:00:0$i 10.0.$i.1/24
+done
+
+# Wait for all azs to be registered and sync ts changes.
+OVS_WAIT_FOR_OUTPUT([ovn-ic-sbctl show], [0], [dnl
+availability-zone az1
+availability-zone az2
+availability-zone az3
+])
+check ovn-ic-nbctl --wait=sb sync
+
+# In AZ2, add the port whose subnet is covered by the global blacklist.
+ovn_as az2 check ovn-nbctl lrp-add lr2 lrp-lr2-p2 00:00:00:00:00:22 \
+        192.168.100.1/24
+
+check ovn-ic-nbctl --wait=sb sync
+check false
+# The regular subnets must be learned everywhere; this also proves that
+# route advertisement/learning settled before we assert on the
+# blacklisted prefix.
+OVS_WAIT_FOR_OUTPUT([ovn_as az1 ovn-nbctl lr-route-list lr1 |
+    grep learned | awk '{print $1, $2}' | sort], [0], [dnl
+10.0.2.0/24 169.254.100.2
+10.0.3.0/24 169.254.100.3
+])
+
+OVS_WAIT_FOR_OUTPUT([ovn_as az3 ovn-nbctl lr-route-list lr3 |
+    grep learned | awk '{print $1, $2}' | sort], [0], [dnl
+10.0.1.0/24 169.254.100.1
+10.0.2.0/24 169.254.100.2
+])
+
+# lr2 only has ic-route-filter-learn at this point, which bypasses
+# deny lists on the learn side only.  The advertisement side must
+# still enforce AZ2's own blacklist, so the route must not show up in
+# the IC-SB ...
+AT_CHECK([ovn-ic-sbctl list route | grep -c 192.168.100], [1], [dnl
+0
+])
+
+# ... nor be learned by the routers in the other AZs.
+AT_CHECK([ovn_as az1 ovn-nbctl lr-route-list lr1 |
+    grep -c 192.168.100], [1], [dnl
+0
+])
+AT_CHECK([ovn_as az3 ovn-nbctl lr-route-list lr3 |
+    grep -c 192.168.100], [1], [dnl
+0
+])
+
+# Now let lr2 bypass AZ2's blacklist on the advertisement side by
+# explicitly allowing the test prefixes via ic-route-filter-adv.  The
+# route must show up in the IC-SB ...
+ovn_as az2 check ovn-nbctl set logical_router lr2 \
+        options:ic-route-filter-adv="10.0.0.0/16,192.168.100.0/24"
+OVS_WAIT_UNTIL([ovn-ic-sbctl list route | grep 192.168.100])
+
+# ... and AZ1/AZ3 must learn it, because ic-route-filter-learn on lr1
+# and lr3 bypasses their global ic-route-blacklist on the learn side.
+# Note that the blacklist stays configured in all three AZs the whole
+# time.
+OVS_WAIT_FOR_OUTPUT([ovn_as az1 ovn-nbctl lr-route-list lr1 |
+    grep learned | awk '{print $1, $2}' | sort], [0], [dnl
+10.0.2.0/24 169.254.100.2
+10.0.3.0/24 169.254.100.3
+192.168.100.0/24 169.254.100.2
+])
+
+OVS_WAIT_FOR_OUTPUT([ovn_as az3 ovn-nbctl lr-route-list lr3 |
+    grep learned | awk '{print $1, $2}' | sort], [0], [dnl
+10.0.1.0/24 169.254.100.1
+10.0.2.0/24 169.254.100.2
+192.168.100.0/24 169.254.100.2
+])
+
+OVN_CLEANUP_IC([az1], [az2], [az3])
+AT_CLEANUP
+])
+
 AT_BANNER([OVN Interconnection Controller Transit Router])
 OVN_FOR_EACH_NORTHD([
 AT_SETUP([ovn-ic -- Add transit router])
