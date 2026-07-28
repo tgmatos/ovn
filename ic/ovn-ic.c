@@ -1922,8 +1922,8 @@ prefix_is_deny_filtered(struct in6_addr *prefix,
     struct ds deny_list = DS_EMPTY_INITIALIZER;
     const char *deny_key = is_advertisement ? "ic-route-deny-adv" :
                                               "ic-route-deny-learn";
-    const char *allow_key = is_advertisement ? "ic-route-filter-adv" :
-                                               "ic-route-filter-learn";
+    const char *allow_key = is_advertisement ? "ic-route-bypass-denylist-adv" :
+                                               "ic-route-bypass-denylist-learn";
 
     if (ts_lrp) {
         const char *lrp_deny_filter = smap_get(&ts_lrp->options, deny_key);
@@ -1964,8 +1964,9 @@ prefix_is_deny_filtered(struct in6_addr *prefix,
     }
 
     /* A prefix explicitly allowed by the router's route filter
-     * (ic-route-filter-adv when advertising, ic-route-filter-learn
-     * when learning) bypasses the deny lists. */
+     * (ic-route-bypass-denylist-adv when advertising,
+     * ic-route-bypass-denylist-learn when learning) bypasses the
+     * deny lists. */
     const char *allow_filter = smap_get(&nb_lr->options, allow_key);
     if (!allow_filter || !allow_filter[0]) {
         return true;

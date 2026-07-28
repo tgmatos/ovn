@@ -5267,7 +5267,7 @@ for i in 1 2 3; do
     # Explicitly allow learning the test prefixes on each router; on
     # the learn side this bypasses the global ic-route-blacklist.
     check ovn-nbctl set logical_router lr$i \
-            options:ic-route-filter-learn="10.0.0.0/16,192.168.100.0/24"
+            options:ic-route-bypass-denylist-learn="10.0.0.0/16,192.168.100.0/24"
 
     # Each router gets a regular directly connected subnet, which is
     # expected to be advertised and learned.
@@ -5287,7 +5287,7 @@ ovn_as az2 check ovn-nbctl lrp-add lr2 lrp-lr2-p2 00:00:00:00:00:22 \
         192.168.100.1/24
 
 check ovn-ic-nbctl --wait=sb sync
-check false
+
 # The regular subnets must be learned everywhere; this also proves that
 # route advertisement/learning settled before we assert on the
 # blacklisted prefix.
@@ -5303,7 +5303,7 @@ OVS_WAIT_FOR_OUTPUT([ovn_as az3 ovn-nbctl lr-route-list lr3 |
 10.0.2.0/24 169.254.100.2
 ])
 
-# lr2 only has ic-route-filter-learn at this point, which bypasses
+# lr2 only has ic-route-bypass-denylist-learn at this point, which bypasses
 # deny lists on the learn side only.  The advertisement side must
 # still enforce AZ2's own blacklist, so the route must not show up in
 # the IC-SB ...
@@ -5322,13 +5322,13 @@ AT_CHECK([ovn_as az3 ovn-nbctl lr-route-list lr3 |
 ])
 
 # Now let lr2 bypass AZ2's blacklist on the advertisement side by
-# explicitly allowing the test prefixes via ic-route-filter-adv.  The
+# explicitly allowing the test prefixes via ic-route-bypass-denylist-adv.  The
 # route must show up in the IC-SB ...
 ovn_as az2 check ovn-nbctl set logical_router lr2 \
-        options:ic-route-filter-adv="10.0.0.0/16,192.168.100.0/24"
+        options:ic-route-bypass-denylist-adv="10.0.0.0/16,192.168.100.0/24"
 OVS_WAIT_UNTIL([ovn-ic-sbctl list route | grep 192.168.100])
 
-# ... and AZ1/AZ3 must learn it, because ic-route-filter-learn on lr1
+# ... and AZ1/AZ3 must learn it, because ic-route-bypass-denylist-learn on lr1
 # and lr3 bypasses their global ic-route-blacklist on the learn side.
 # Note that the blacklist stays configured in all three AZs the whole
 # time.

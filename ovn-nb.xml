@@ -3768,6 +3768,34 @@ or
         </p>
       </column>
 
+      <column name="options" key="ic-route-bypass-denylist-adv">
+        <p>
+          This option expects list of CIDRs delimited by "," that's present
+          in the Logical Router. If a route's prefix is covered by any route
+          deny list (<code>ic-route-deny-adv</code>,
+          <code>ic-route-deny-learn</code>, <code>ic-route-denylist</code>
+          or the legacy <code>ic-route-blacklist</code>), it will still be
+          advertised if its prefix belongs to any of the CIDRs listed.
+
+          This allows to bypass the route deny lists for selected prefixes
+          in the process of advertising routes in <code>ovn-ic</code> daemon.
+        </p>
+      </column>
+
+      <column name="options" key="ic-route-bypass-denylist-learn">
+        <p>
+          This option expects list of CIDRs delimited by "," that's present
+          in the Logical Router. If a route's prefix is covered by any route
+          deny list (<code>ic-route-deny-adv</code>,
+          <code>ic-route-deny-learn</code>, <code>ic-route-denylist</code>
+          or the legacy <code>ic-route-blacklist</code>), it will still be
+          learned if its prefix belongs to any of the CIDRs listed.
+
+          This allows to bypass the route deny lists for selected prefixes
+          in the process of learning routes in <code>ovn-ic</code> daemon.
+        </p>
+      </column>
+
       <column name="options" key="ic-route-deny-adv">
         <p>
           This option expects list of CIDRs delimited by "," that's present
@@ -4893,6 +4921,34 @@ or
 
           This allows to filter CIDR prefixes in the process of learning
           routes in <code>ovn-ic</code> daemon.
+        </p>
+      </column>
+
+      <column name="options" key="ic-route-bypass-denylist-adv">
+        <p>
+          This option expects list of CIDRs delimited by "," that's present
+          in the Logical Router Port. If a route's prefix is covered by any
+          route deny list (<code>ic-route-deny-adv</code>,
+          <code>ic-route-deny-learn</code>, <code>ic-route-denylist</code>
+          or the legacy <code>ic-route-blacklist</code>), it will still be
+          advertised if its prefix belongs to any of the CIDRs listed.
+
+          This allows to bypass the route deny lists for selected prefixes
+          in the process of advertising routes in <code>ovn-ic</code> daemon.
+        </p>
+      </column>
+
+      <column name="options" key="ic-route-bypass-denylist-learn">
+        <p>
+          This option expects list of CIDRs delimited by "," that's present
+          in the Logical Router Port. If a route's prefix is covered by any
+          route deny list (<code>ic-route-deny-adv</code>,
+          <code>ic-route-deny-learn</code>, <code>ic-route-denylist</code>
+          or the legacy <code>ic-route-blacklist</code>), it will still be
+          learned if its prefix belongs to any of the CIDRs listed.
+
+          This allows to bypass the route deny lists for selected prefixes
+          in the process of learning routes in <code>ovn-ic</code> daemon.
         </p>
       </column>
 
